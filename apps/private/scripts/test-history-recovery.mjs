@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {build} from 'esbuild';
+const sql=new DatabaseSync(':memory:');for(const f of fs.readdirSync('drizzle').filter(f=>f.endsWith('.sql')).sort())sql.exec(fs.readFileSync('drizzle/'+f,'utf8'));
+let beforeBatch=null,maxParams=0;
+globalThis.__recoveryDB={prepare(query){let args=[];return {bind(...v){args=v;maxParams=Math.max(maxParams,v.length);return this;},async first(){return sql.prepare(query).get(...args)||null;},async all(){return {results:sql.prepare(query).all(...args)};},async run(){return {meta:{changes:Number(sql.prepare(query).run(...args).changes)}};}};},async batch(statements){if(beforeBatch){const f=beforeBatch;beforeBatch=null;f();}sql.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}}};
+const built=await build({stdin:{contents:"export * from './lib/history-recovery';",resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm',plugins:[{name:'test-env',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'env',namespace:'test'}));b.onLoad({filter:/.*/,namespace:'test'},()=>({contents:'export const env={DB:globalThis.__recoveryDB};'}));}}]});
+const api=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
+const entries=[{id:'a'.repeat(64),occurred:'2026-10-27T06:27:00Z',model:'gpt-6.1-sol',input:500000,cached:400000,output:1000,reasoning:100,total:501000},{id:'b'.repeat(64),occurred:'2026-10-27T06:54:00Z',model:'gpt-6.1-sol',input:618758,cached:568960,output:1893,reasoning:175,total:620651}];
+function seed(){sql.exec('DELETE FROM events;DELETE FROM settings;');sql.prepare('INSERT INTO settings VALUES(?,?)').run('token_history_before',JSON.stringify('2026-10-28'));sql.prepare("INSERT INTO events(id,day,occurred,thread,title,summary,project,model,input,cached,output,reasoning,total) VALUES('retained:bucket','2026-10-27','2026-10-27T06:00:00.000Z','','','','','',1722516,1568256,5146,383,1727662)").run();}
+seed();const before=await api.historicalTotals();let p=await api.prepareRecovery(entries);assert.equal(p.recoveredTokens,1121651);assert.equal(p.buckets[0].remaining.total,606011);assert.equal(sql.prepare('SELECT count(*) n FROM events').get().n,1,'Preview does not mutate usage');
+assert.equal((await api.applyRecovery(entries,p.fingerprint)).totalsUnchanged,true);assert.deepEqual(await api.historicalTotals(),before);assert.equal(sql.prepare("SELECT total FROM events WHERE model='' ").get().total,606011);assert.equal(sql.prepare("SELECT sum(total) n FROM events WHERE model='gpt-6.1-sol'").get().n,1121651);assert.equal(sql.prepare("SELECT count(*) n FROM events WHERE thread<>'' OR title<>'' OR summary<>'' OR project<>''").get().n,0);
+assert.equal((await api.applyRecovery([...entries].reverse(),p.fingerprint)).already,true);assert.deepEqual(await api.historicalTotals(),before);
+await assert.rejects(()=>api.prepareRecovery([{...entries[0],model:'different-model'}]),/已有记录完成回填/);
+sql.prepare("DELETE FROM settings WHERE key='token_history_before'").run();assert.deepEqual(await api.historicalTotals(),before);assert.equal(sql.prepare("SELECT count(*) n FROM events WHERE model<>''").get().n,1,'Retention preserves anonymized model recovery');
+seed();p=await api.prepareRecovery(entries);sql.exec("UPDATE events SET input=input+1,total=total+1");await assert.rejects(()=>api.applyRecovery(entries,p.fingerprint),/重新预览/);assert.equal(sql.prepare("SELECT count(*) n FROM settings WHERE key LIKE 'history_recovery:%'").get().n,0);
+seed();p=await api.prepareRecovery(entries);beforeBatch=()=>sql.exec('UPDATE events SET input=input+1,total=total+1');await assert.rejects(()=>api.applyRecovery(entries,p.fingerprint),/回滚/);assert.equal(sql.prepare('SELECT count(*) n FROM events').get().n,1);assert.equal(sql.prepare("SELECT count(*) n FROM settings WHERE key LIKE 'history_recovery%'").get().n,0,'Stale guards atomically roll back every ledger and usage change');
+seed();p=await api.prepareRecovery(entries);const results=await Promise.all([api.applyRecovery(entries,p.fingerprint),api.applyRecovery(entries,p.fingerprint)]);assert.equal(results.filter(r=>r.already).length,1);assert.deepEqual(await api.historicalTotals(),before);
+seed();await assert.rejects(()=>api.prepareRecovery([{...entries[0],title:'private'}]),/字段/);await assert.rejects(()=>api.prepareRecovery([{...entries[0],occurred:'2026-10-28T06:00:00Z'}]),/缺失/);await assert.rejects(()=>api.prepareRecovery([{...entries[0],cached:500001}]),/Token/);await assert.rejects(()=>api.prepareRecovery([{...entries[0],input:9999999,total:10000999}]),/Token/);await assert.rejects(()=>api.prepareRecovery([entries[0],entries[0]]),/重复/);
+// 150 entries across 5 hours must stay far below D1's 100 bound-parameter limit.
+sql.exec('DELETE FROM events;DELETE FROM settings;');
+sql.prepare('INSERT INTO settings VALUES(?,?)').run('token_history_before',JSON.stringify('2026-10-28'));
+for(let h=0;h<5;h++)sql.prepare("INSERT INTO events(id,day,occurred,thread,title,summary,project,model,input,cached,output,reasoning,total) VALUES(?,?,?,'','','','','',100000,50000,10000,1000,110000)").run('retained:h'+h,'2026-10-27','2026-10-27T'+String(h).padStart(2,'0')+':00:00.000Z');
+const bulkEntries=Array.from({length:150},(_,i)=>({id:i.toString(16).padStart(64,'0'),occurred:'2026-10-27T'+String(i%5).padStart(2,'0')+':15:00Z',model:'gpt-6.1-sol',input:100,cached:50,output:10,reasoning:1,total:110}));
+maxParams=0;
+const bulkBefore=await api.historicalTotals();
+const bulkPrep=await api.prepareRecovery(bulkEntries);
+assert.equal((await api.applyRecovery(bulkEntries,bulkPrep.fingerprint)).totalsUnchanged,true);
+assert.deepEqual(await api.historicalTotals(),bulkBefore);
+assert.ok(maxParams<=15,'Expected bounded SQL params for 150-entry recovery, got '+maxParams);
+console.log('PASS: partial model recovery, five-counter conservation, preview, repeat and concurrent imports, stale previews, atomic rollback, strict privacy fields, retention compatibility, and 150-entry bounded params');

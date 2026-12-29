@@ -1,0 +1,6 @@
+# Enforce LF line endings so SHA-256 shared-UI hashes match identically on Windows, macOS, and Linux.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

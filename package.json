@@ -1,0 +1,24 @@
+{
+  "name": "codex-journal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Track tokens, estimate costs and keep a daily journal for Codex and Antigravity.",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "configure": "node configure.mjs",
+    "install:all": "npm --prefix apps/private install && npm --prefix apps/public install",
+    "sync:ui": "python apps/private/scripts/sync_shared_ui.py --target apps/public",
+    "check:ui": "node apps/private/scripts/check-shared-ui.mjs && node apps/public/scripts/check-shared-ui.mjs",
+    "dev:private": "npm --prefix apps/private run dev",
+    "dev:public": "npm --prefix apps/public run dev",
+    "build:private": "npm --prefix apps/private run build",
+    "build:public": "npm --prefix apps/public run build",
+    "build": "npm run build:private && npm run build:public",
+    "lint": "npm --prefix apps/private run lint && npm --prefix apps/public run lint",
+    "typecheck": "node apps/private/node_modules/typescript/bin/tsc --noEmit -p apps/private && node apps/public/node_modules/typescript/bin/tsc --noEmit -p apps/public",
+    "test:sync": "python -B -m unittest discover -s sync-tool -p \"test_*.py\""
+  }
+}

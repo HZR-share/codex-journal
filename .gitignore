@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Build outputs
+dist/
+.next/
+.vinext/
+out/
+*.tsbuildinfo
+
+# Cloudflare Wrangler & local runtime state
+.wrangler/
+.sites-runtime/
+.dev.vars
+.dev.vars.*
+wrangler.jsonc
+wrangler.toml
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+config.json
+state.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Test & local artifacts
+outputs/
+coverage/
+*.log
+*.bak
+*.tmp
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  compressed-logs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -c "import compression.zstd"
+      - run: python -B -m unittest discover -s sync-tool -p "test_zstd.py" -v
+
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            apps/private/package-lock.json
+            apps/public/package-lock.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify shared UI synchronization
+        run: |
+          node apps/private/scripts/check-shared-ui.mjs
+          node apps/public/scripts/check-shared-ui.mjs
+
+      - name: Run sync-tool Python tests
+        run: python -B -m unittest discover -s sync-tool -p "test_*.py" -v
+
+      - name: Install dependencies (private)
+        working-directory: apps/private
+        run: npm ci
+
+      - name: Install dependencies (public)
+        working-directory: apps/public
+        run: npm ci
+
+      - name: Typecheck, lint, and build (private)
+        working-directory: apps/private
+        run: |
+          npx tsc --noEmit
+          npm run lint
+          npm run build
+
+      - name: Typecheck, lint, and build (public)
+        working-directory: apps/public
+        run: |
+          npx tsc --noEmit
+          npm run lint
+          npm run build
+
+      - name: Run core backend unit tests (private)
+        working-directory: apps/private
+        run: |
+          node scripts/test-shared-accessibility.mjs
+          node scripts/test-project-names.mjs
+          node scripts/test-billing.mjs
+          node scripts/test-data-integrity.mjs
+          node scripts/test-report-hydration.mjs
+          node scripts/test-sync-efficiency.mjs
+          node scripts/test-oss-selfhost.mjs

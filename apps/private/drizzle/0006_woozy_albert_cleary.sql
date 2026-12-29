@@ -1,0 +1,1 @@
+ALTER TABLE `events` ADD `reasoning_known` integer DEFAULT 1 NOT NULL;

@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {createEditorDraft,canFinishEditor} from '../lib/editor-session.ts';
+const draft=createEditorDraft({title:'v1',body:'first',version:1},1);
+const drafts=new Map([['real:2026-11-01',{...draft,title:'unsaved'}]]);
+const refreshed={title:'v2',body:'another client',version:2};
+assert.equal(drafts.get('real:2026-11-01').baseVersion,1,'Refreshing the saved note must not advance the draft baseline');
+assert.notEqual(draft.baseVersion,refreshed.version);
+const target={date:'2026-11-01',session:1};
+assert.equal(canFinishEditor(target,{date:'2026-11-02',session:2},draft),false);
+assert.equal(canFinishEditor(target,{...target,session:3},draft),false);
+assert.equal(canFinishEditor(target,target,draft,{title:'v1',body:'first'}),true);
+assert.equal(canFinishEditor(target,target,{...draft,body:'continued typing'},{title:'v1',body:'first'}),false);
+assert.equal(drafts.get('real:2026-11-01').title,'unsaved','Revisiting the date retains the session draft');
+console.log('PASS: frozen draft baseline, date/session completion guards and edits made during save.');

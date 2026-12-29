@@ -1,0 +1,23 @@
+{
+  // Copy this file to wrangler.jsonc before local dev or production deploy.
+  // For Cloudflare production, create a D1 database and replace database_id:
+  //   npx wrangler d1 create codex-journal-private
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "codex-journal-private",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-05-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "codex-journal-private",
+      "database_id": "00000000-0000-4000-8000-000000000000",
+      "migrations_dir": "drizzle"
+    }
+  ]
+  // Optional non-secret runtime vars (secrets like SYNC_API_TOKEN / PUBLIC_WRITE_KEY
+  // should be set via `npx wrangler secret put` or local `.dev.vars`):
+  // "vars": {
+  //   "PUBLIC_SITE_URL": "https://usage.example.com"
+  // }
+}

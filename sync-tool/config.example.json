@@ -1,0 +1,9 @@
+{
+  "site": "https://your-codex-journal.example.com",
+  "name": "My-Workstation",
+  "antigravityEnabled": true,
+  "includeWorkSummaries": true,
+  "projectAliases": {
+    "/path/to/your/project": "My Project"
+  }
+}

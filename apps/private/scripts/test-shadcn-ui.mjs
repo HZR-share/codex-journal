@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+import {build} from 'esbuild';
+import {createElement as h} from 'react';
+import {renderToStaticMarkup as render} from 'react-dom/server';
+const out=path.resolve('outputs/shadcn-ui-test.cjs');
+fs.mkdirSync(path.dirname(out),{recursive:true});
+await build({stdin:{contents:"export * from './components/journal-controls'; export * from './components/journal-shared';",resolveDir:process.cwd()},bundle:true,outfile:out,format:'cjs',platform:'node',external:['react','react-dom','react/jsx-runtime'],logLevel:'silent'});
+try{
+ const ui=createRequire(import.meta.url)(out);
+ for(const c of ['icon-button','today-button','calendar-day','project-title-button']){
+  const html=render(h(ui.JournalButton,{className:c,'aria-label':'操作'},'操作'));
+  assert.ok(html.includes(c),`Business layout class ${c} must survive Button adaptation`);
+  assert.ok(html.includes('data-slot="button"'));
+ }
+ const ranges=[{start:'2026-01-01',end:'2026-01-03'},{start:'2026-01-05',end:'2026-01-10'}];
+ assert.equal(ui.coverageStatus('2026-01-01','2026-01-10','2026-01-10',ranges),'partial');
+ assert.equal(ui.coverageStatus('2026-01-01','2026-01-03','2026-01-10',ranges),'full');
+ assert.equal(ui.coverageStatus('2026-01-04','2026-01-04','2026-01-10',ranges),'none');
+ assert.equal(ui.coverageStatus('2026-01-09','2026-01-31','2026-01-10',ranges),'full','future days do not count as missing');
+ assert.equal(ui.coverageLabel(ranges),'覆盖 2026-01-01 — 2026-01-03；2026-01-05 — 2026-01-10');
+ let chosen;
+ const filter=ui.JournalSelect({value:'',onChange:e=>chosen=e.target.value,children:h('option',{value:''},'全部')});
+ filter.props.onValueChange('__journal_empty_selection__');assert.equal(chosen,'');
+ filter.props.onValueChange('project-1');assert.equal(chosen,'project-1');
+ let checked;const checkbox=ui.JournalCheckbox({checked:false,onChange:e=>checked=e.target.checked});checkbox.props.onCheckedChange(true);assert.equal(checked,true);
+ const select=render(h(ui.JournalSelect,{value:'','aria-label':'所有项目'},h('option',{value:''},'所有项目'),[h('option',{value:'one',key:'one'},'项目一')]));
+ assert.ok(select.includes('data-slot="select-trigger"'));
+ assert.ok(select.includes('aria-label="所有项目"'));
+ const tabs=render(h(ui.JournalTabs,{value:'month',onChange:()=>{},label:'切换视图',items:[{value:'month',label:'月视图'},{value:'day',label:'日视图'}]}));
+ assert.ok(tabs.includes('role="tablist"'));
+ assert.ok(tabs.includes('aria-selected="true"'));
+ const activity=render(h(ui.ActivityPanel,{points:[],coverage:[],year:2026,years:[2026],today:'2026-10-30',selected:'2026-10-30',extent:'recent',onExtentChange:()=>{},onSelect:()=>{},onYear:()=>{}}));
+ assert.equal((activity.match(/data-slot="card"/g)||[]).length,2,'Heatmap and daily trend must be separate sibling Cards');
+ assert.ok(select.includes('所有项目'),'The selected filter label renders on the server');
+ const calendar=render(h(ui.MonthCalendar,{date:'2026-10-29',today:'2026-10-30',points:[{day:'2026-10-29',tokens:120}],coverage:[{start:'2026-10-28',end:'2026-10-30'}],noteDays:['2026-10-29'],onSelect:()=>{},onDetail:()=>{}}));
+ for(const label of ['2026-10-28 0 Token','2026-10-29 120 Token，有手记','2026-10-27 暂无记录','2026-10-31 未来日期'])assert.ok(calendar.includes(label),label);
+ assert.ok(calendar.includes('chosen'));
+ assert.ok(calendar.includes('calendar-unknown'));
+ const feb=render(h(ui.MonthCalendar,{date:'2024-02-29',today:'2026-10-30',points:[],coverage:[],noteDays:[],onSelect:()=>{},onDetail:()=>{}}));
+ assert.ok(feb.includes('2024-02-29 暂无记录'));
+ const stats=render(h(ui.OverviewStats,{scope:'测试',tokens:0,activeDays:0,tasks:0,projects:0,isCovered:false}));
+ assert.equal((stats.match(/data-slot="card"/g)||[]).length,4);
+ assert.ok(stats.includes('暂无记录'));
+ for(const file of ['components/journal-shared.tsx','components/journal-controls.tsx'])assert.ok(!fs.readFileSync(file,'utf8').includes("lib/journal"),'Shared components must remain independent of the private dataset');
+ const manifest=JSON.parse(fs.readFileSync('.openai/shared-ui.json'));
+ for(const file of ['components/journal-controls.tsx','components/ui/button.tsx','components/ui/select.tsx','components/ui/chart.tsx','lib/utils.ts'])assert.ok(manifest.files[file],`${file} must be guarded by shared UI hashes`);
+ console.log('PASS: shadcn controls, empty Select, tab semantics, coverage/zero/future dates, leap-day calendar, unavailable stats, public dependency boundary, shared dependency hashes.');
+}finally{fs.rmSync(out,{force:true});}

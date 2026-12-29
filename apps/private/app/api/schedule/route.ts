@@ -1,0 +1,2 @@
+import { body,errorResponse,json,setting,writeGuard } from '../../../lib/store';
+export async function POST(req:Request){try{writeGuard(req);const b=await body(req);if(typeof b.enabled!=='boolean'||(b.id!==undefined&&(typeof b.id!=='string'||b.id.length>200))||(b.enabled&&(!b.id||!b.id.trim())))throw Error('计划任务配置无效');await setting('schedule',{enabled:b.enabled,time:'03:00',id:typeof b.id==='string'?b.id:''});return json({ok:true});}catch(e){return errorResponse(e);}}

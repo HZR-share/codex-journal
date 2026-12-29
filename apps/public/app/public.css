@@ -1,0 +1,221 @@
+/* Shared statistics, trends and card tokens come from globals.css. */
+.public-journal .note-reading {
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+}
+.public-journal .note-panel[data-refreshing="true"] .note-reading {
+  opacity: .88;
+  transition: opacity 140ms ease;
+}
+.public-journal .sidebar-projects .project-link {
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+@media(prefers-reduced-motion: reduce) {
+  .public-journal .note-reading { scroll-behavior: auto; }
+  .public-journal .note-panel[data-refreshing="true"] .note-reading,
+  .public-journal .sidebar-projects .project-link,
+  .public-journal .model-track i,
+  .day-share i,
+  .day-views button { transition: none; }
+}
+
+.public-journal .usage-cost > div:only-child,
+.public-journal .overview-billing .fee-summary > div:only-child { grid-column: 1 / -1; }
+
+/* Align public detail card header and table inset with the sibling daily chart card. */
+.public-journal .note-panel-top {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: var(--card-py) var(--card-px) 10px;
+  border-bottom: 0;
+  min-height: calc(var(--card-py) + 32px + 10px);
+}
+.public-journal .note-panel-top > div:first-child { font-size: .875rem; }
+.public-journal .note-panel-top .day-views {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  padding: 2px;
+  min-height: var(--control-h);
+}
+.day-views button {
+  padding: 0 9px;
+  min-height: var(--control-h-sm);
+  color: var(--muted-foreground);
+  font-size: .75rem;
+  font-weight: 500;
+  border-radius: 5px;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, transform 110ms cubic-bezier(.22, 1, .36, 1);
+}
+.day-views button:active {
+  transform: scale(.98);
+}
+.day-views button[aria-pressed=true] {
+  color: var(--foreground);
+  background: var(--accent);
+  font-weight: 550;
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 8%), 0 1px 2px oklch(0 0 0 / 34%);
+}
+.day-views button:hover { color: var(--foreground); }
+.day-views button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+.public-journal .model-usage {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--card-px) var(--card-py);
+  min-width: 0;
+}
+.public-journal .model-usage table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.public-journal .model-usage :is(th,td) {
+  text-align: right;
+  padding: 12px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.public-journal .model-usage th:first-child {
+  text-align: left;
+  width: 44%;
+  padding-left: 0;
+  overflow-wrap: anywhere;
+}
+.public-journal .model-usage :is(th,td):last-child { padding-right: 0; }
+.public-journal .model-usage thead th {
+  position: sticky;
+  top: 0;
+  background: oklch(.162 0 0);
+  color: var(--muted-foreground);
+  font-size: .75rem;
+  font-weight: 500;
+  padding-top: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-strong);
+  z-index: 1;
+}
+.public-journal .model-usage tbody th { font-weight: 500; }
+.public-journal .model-usage tbody tr:hover { background: color-mix(in oklab, var(--accent) 45%, transparent); }
+.public-journal .model-usage td { white-space: nowrap; }
+.public-journal .model-usage small {
+  display: block;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-size: .75rem;
+  line-height: 1.45;
+  margin-top: 2px;
+}
+.public-journal .model-usage tfoot :is(td,th) {
+  border-bottom: none;
+  font-weight: 600;
+  padding-top: 13px;
+}
+.public-journal .model-track {
+  display: block;
+  width: 92%;
+  height: 4px;
+  background: oklch(1 0 0 / 8%);
+  border-radius: 4px;
+  margin-top: 6px;
+}
+.public-journal .model-track i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, oklch(.66 0 0), oklch(.98 0 0));
+  border-radius: inherit;
+  transition: width 360ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.public-journal .day-usage {
+  min-width: 0;
+  padding: 6px var(--card-px) var(--card-py);
+  font-variant-numeric: tabular-nums;
+  font-size: .9375rem;
+  line-height: 1.5;
+}
+.day-amounts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.day-amounts > div:last-child { text-align: right; }
+.day-amounts dd {
+  font-size: clamp(1.125rem, 1.5vw, 1.85rem);
+  font-weight: 600;
+  letter-spacing: -.02em;
+  margin-top: 4px;
+}
+.day-usage :is(dt,small,thead th), .day-missing {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: .8125rem;
+  font-weight: 400;
+}
+.day-share {
+  height: 6px;
+  border-radius: 6px;
+  background: oklch(.38 0 0);
+  margin: clamp(12px, 1.8vh, 24px) 0 8px;
+}
+.day-share i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--foreground);
+  transition: width 360ms cubic-bezier(.22, 1, .36, 1);
+}
+.day-usage table { width: 100%; border-collapse: collapse; }
+.day-usage :is(th,td) {
+  text-align: right;
+  padding: clamp(8px, 1.1vh, 14px) 0;
+  vertical-align: top;
+}
+.day-usage thead th { display: table-cell; }
+.day-usage th:first-child { text-align: left; }
+.day-usage tbody tr { border-top: 1px solid var(--border); }
+.day-usage:not(.model-usage) tbody th::before {
+  display: inline-block;
+  content: "";
+  width: .5em;
+  height: .5em;
+  border-radius: 50%;
+  margin-right: .5em;
+  background: var(--foreground);
+}
+.day-usage:not(.model-usage) tbody tr+tr th::before { background: oklch(.44 0 0); }
+.day-usage small { margin-top: 4px; }
+.day-missing, .day-usage .empty-note button { margin-top: 16px; }
+
+@media(max-width:1099px), (max-height:699px) {
+  .public-journal .home-dashboard .day-usage { max-height: none; }
+}
+@media(max-width:600px) {
+  .public-journal .model-usage table { font-size: .8125rem; }
+  .public-journal .model-usage :is(th,td) { padding: 10px 4px; }
+  .public-journal .model-usage th:first-child { width: 40%; min-width: 7rem; }
+  .public-journal .note-panel-top { gap: 8px; align-items: flex-start; }
+  .public-journal .note-date { margin-block: 4px; font-size: .875rem; }
+}
+@media(max-width:480px), (max-height:850px) {
+  .public-journal .day-usage { font-size: .875rem; }
+  .day-usage :is(th,td) { padding: 7px 0; }
+  .day-usage :is(dt,small,thead th) { font-size: .75rem; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .public-journal .note-reading { transition: opacity 140ms ease; }
+}
+@media(min-width:1100px) and (min-height:700px) and (max-height:850px) {
+  .public-journal .day-usage { padding: 4px var(--card-px) 12px; line-height: 1.35; }
+  .day-share { margin: 10px 0 4px; height: 5px; }
+  .day-usage :is(th,td) { padding: 5px 0; }
+  .day-usage small { margin-top: 2px; }
+  .day-amounts dd { font-size: 1.125rem; }
+}
+@media(max-width:480px) {
+  .public-journal .note-panel-top .day-views { width: 100%; }
+  .day-views button { flex: 1; min-height: 36px; }
+  .public-journal .note-panel-top .reading-date-picker { width: 100%; justify-content: space-between; }
+}

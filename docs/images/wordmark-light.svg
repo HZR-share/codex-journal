@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 414 86" width="414" height="86" role="img" aria-labelledby="name">
+  <title id="name">Codex Journal</title>
+  <rect x="6" y="6" width="68" height="74" rx="15" fill="#141414"/>
+  <path d="M16 7v72" stroke="#fff" stroke-opacity=".32" stroke-width="1.5"/>
+  <g fill="#fff">
+    <rect x="24" y="18" width="8" height="8" rx="2" opacity="0.25"/>
+    <rect x="34" y="18" width="8" height="8" rx="2" opacity="0.45"/>
+    <rect x="44" y="18" width="8" height="8" rx="2" opacity="0.2"/>
+    <rect x="54" y="18" width="8" height="8" rx="2" opacity="0.95"/>
+    <rect x="24" y="28" width="8" height="8" rx="2" opacity="0.58"/>
+    <rect x="34" y="28" width="8" height="8" rx="2" opacity="0.22"/>
+    <rect x="44" y="28" width="8" height="8" rx="2" opacity="1"/>
+    <rect x="54" y="28" width="8" height="8" rx="2" opacity="0.67"/>
+    <rect x="24" y="38" width="8" height="8" rx="2" opacity="0.32"/>
+    <rect x="34" y="38" width="8" height="8" rx="2" opacity="1"/>
+    <rect x="44" y="38" width="8" height="8" rx="2" opacity="0.7"/>
+    <rect x="54" y="38" width="8" height="8" rx="2" opacity="0.28"/>
+    <rect x="24" y="48" width="8" height="8" rx="2" opacity="1"/>
+    <rect x="34" y="48" width="8" height="8" rx="2" opacity="0.52"/>
+    <rect x="44" y="48" width="8" height="8" rx="2" opacity="0.28"/>
+    <rect x="54" y="48" width="8" height="8" rx="2" opacity="0.51"/>
+    <path d="M48 62h10v11l-5-3-5 3z"/>
+  </g>
+  <text x="91" y="59" fill="#141414" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="49" letter-spacing="-2.3" font-weight="700">Codex Journal</text>
+</svg>
