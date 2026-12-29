@@ -102,6 +102,26 @@ try{
   assert.deepEqual(day.models.map(m=>m.name),['a']);
   assert.equal(day.models[0].tokens,day.tokens);
  }
+ const normalBatch=db.batch;
+ for(const [query,expected] of [['source=all',overview],['source=antigravity&model=a',filtered]]){
+  let attempts=0;
+  db.batch=items=>{
+   if(++attempts===1)return Promise.reject(Error('transient read failure'));
+   assert.equal(items.length,6);
+   return normalBatch(items);
+  };
+  try{
+   assert.deepEqual(await overviewReport(new URLSearchParams(query)),expected);
+   assert.equal(attempts,2);
+  }finally{db.batch=normalBatch;}
+ }
+ let failures=0;
+ db.batch=async()=>{failures++;throw Error('persistent failure');};
+ try{
+  await assert.rejects(overviewReport(new URLSearchParams('source=all')),/persistent failure/);
+  assert.equal(failures,2);
+ }finally{db.batch=normalBatch;}
+ assert.equal(network,0);
  const catalog=(await billingReport(new URLSearchParams('model=a'),options));
  assert.ok(catalog.availablePriceModels.includes('a-high'));
  assert.ok(!catalog.availableModels.includes('a-high'));

@@ -61,7 +61,7 @@ function overviewGroupsQuery(q:URLSearchParams,feeOnly:boolean){
   sum(e.output) output,sum(e.total) total
   ${feeSource}${clause} GROUP BY ${dayGroup},${dimension}e.model,e.cached_known,e.cached>0,
   e.rowid >> ${bucketBits}, CASE WHEN e.total>${maxGroupedTokens} THEN e.rowid END`;
- if(feeOnly)return db().prepare(fees).bind(...args);
+ if(feeOnly)return {query:db().prepare(fees).bind(...args)};
  const project="coalesce(nullif(p.id,''),p.name,e.project,'')";
  // Deduplicate (thread, project) pairs before joining thread_projects/projects when
  // not filtering by project, avoiding redundant PK lookups on every event row.
@@ -79,7 +79,10 @@ function overviewGroupsQuery(q:URLSearchParams,feeOnly:boolean){
    LEFT JOIN thread_projects t ON t.thread=e.thread LEFT JOIN projects p ON p.id=t.project_id`;
  // Use one SQLite snapshot even when a device syncs while the report is opening.
  const sql=`SELECT fees.*,counts.* FROM (${fees}) fees CROSS JOIN (${counts}) counts`;
- return db().prepare(sql).bind(...args,...args);
+ return {
+  query:db().prepare(sql).bind(...args,...args),
+  split:()=>[db().prepare(fees).bind(...args),db().prepare(counts).bind(...args)] as const
+ };
 }
 
 export type OverviewDay={
@@ -99,13 +102,27 @@ export type OverviewPayload={
  liveFx?:import('./live-fx').LiveFx;
 };
 
+async function overviewSnapshot(q:URLSearchParams,feeOnly:boolean,preferCachedFx:boolean){
+ const {query,split}=overviewGroupsQuery(q,feeOnly);
+ if(preferCachedFx)return billingContextForSsr<[OverviewGroup]>([query]);
+ try{
+  return await billingSnapshot<[OverviewGroup]>([query]);
+ }catch(error){
+  // Recover once in one read-only snapshot, independent of live FX and the cross join.
+  if(!split)throw error;
+  const [fees,counts]=split();
+  type Counts=Pick<OverviewGroup,'tasks'|'projects'|'tasksIncomplete'|'projectsIncomplete'>;
+  const {config,fxStale,rows:[groups,totals]}=await billingContextForSsr<[OverviewGroup,Counts]>([fees,counts]);
+  if(groups.length)Object.assign(groups[0],totals[0]);
+  console.warn('Overview recovered with cached FX and separate counts');
+  return {config,fxStale,rows:[groups] as [OverviewGroup[]]};
+ }
+}
+
 export async function overviewReport(q:URLSearchParams,options?:{feeOnly?:boolean;preferCachedFx?:boolean}):Promise<{payload:{fee:BillingTotal & {daily:(BillingTotal & {day:string})[]}}|OverviewPayload;fxStale:boolean}>{
  const feeOnly=options?.feeOnly===true;
- const query=overviewGroupsQuery(q,feeOnly);
  const singleDay=feeOnly && isDayQuery(q);
- const {config,fxStale,rows:[rows]}=options?.preferCachedFx
-  ?await billingContextForSsr<[OverviewGroup]>([query])
-  :await billingSnapshot<[OverviewGroup]>([query]);
+ const {config,fxStale,rows:[rows]}=await overviewSnapshot(q,feeOnly,!!options?.preferCachedFx);
  const fees=new Map<string,MutableTotal>();
  const dailyTokens=new Map<string,number>();
  const dailyModels=new Map<string,Map<string,{tokens:number;unpricedTokens:number;usd:bigint}>>();
