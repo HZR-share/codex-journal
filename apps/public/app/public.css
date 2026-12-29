@@ -36,7 +36,7 @@
   align-items: center;
   gap: 2px;
   border-radius: 8px;
-  background: var(--background);
+  background: var(--control-well-bg);
   border: 1px solid var(--border);
   padding: 2px;
   min-height: var(--control-h);
@@ -56,9 +56,9 @@
 }
 .day-views button[aria-pressed=true] {
   color: var(--foreground);
-  background: var(--accent);
+  background: var(--pill-bg);
   font-weight: 550;
-  box-shadow: inset 0 1px 0 oklch(1 0 0 / 8%), 0 1px 2px oklch(0 0 0 / 34%);
+  box-shadow: var(--pill-shadow);
 }
 .day-views button:hover { color: var(--foreground); }
 .day-views button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
@@ -92,7 +92,7 @@
 .public-journal .model-usage thead th {
   position: sticky;
   top: 0;
-  background: oklch(.162 0 0);
+  background: var(--table-head-bg);
   color: var(--muted-foreground);
   font-size: .75rem;
   font-weight: 500;
@@ -121,14 +121,14 @@
   display: block;
   width: 92%;
   height: 4px;
-  background: oklch(1 0 0 / 8%);
+  background: var(--track-bg);
   border-radius: 4px;
   margin-top: 6px;
 }
 .public-journal .model-track i {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, oklch(.66 0 0), oklch(.98 0 0));
+  background: linear-gradient(90deg, var(--public-bar-start), var(--public-bar-end));
   border-radius: inherit;
   transition: width 360ms cubic-bezier(.22, 1, .36, 1);
 }
@@ -157,7 +157,7 @@
 .day-share {
   height: 6px;
   border-radius: 6px;
-  background: oklch(.38 0 0);
+  background: var(--share-track-bg);
   margin: clamp(12px, 1.8vh, 24px) 0 8px;
 }
 .day-share i {
@@ -185,7 +185,7 @@
   margin-right: .5em;
   background: var(--foreground);
 }
-.day-usage:not(.model-usage) tbody tr+tr th::before { background: oklch(.44 0 0); }
+.day-usage:not(.model-usage) tbody tr+tr th::before { background: var(--share-second-dot); }
 .day-usage small { margin-top: 4px; }
 .day-missing, .day-usage .empty-note button { margin-top: 16px; }
 

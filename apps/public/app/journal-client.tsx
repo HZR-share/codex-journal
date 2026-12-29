@@ -9,7 +9,7 @@ import { Card } from '../components/ui/card';
 import { useJournalOnline, useJournalRefresh } from '../hooks/use-journal-refresh';
 import { clearTabCache, markJournalHydrated, readTabCache, writeTabCache } from '../lib/tab-cache';
 import { PublicTokenOverview, type PublicDayUsage } from './public-token-overview';
-import { JournalPageHeading, ScrollbarVisibility, FeeSummary, feeMoney, type FeeTotal, OverviewStats, type ActivityExtent, ActivityPanel, openUsageDay, useUsageDay, useSlidingIndicator, formatTokens } from '../components/journal-shared';
+import { JournalPageHeading, ScrollbarVisibility, ThemeToggle, FeeSummary, feeMoney, type FeeTotal, OverviewStats, type ActivityExtent, ActivityPanel, openUsageDay, useUsageDay, useSlidingIndicator, formatTokens } from '../components/journal-shared';
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { readJournal } from '../lib/journal-request';
 import { count, isRecord, validDay, validTotals, validBilling, validUsage, validDisplayModels, type DisplayModel } from '../lib/calendar-schema';
@@ -345,7 +345,10 @@ export default function Journal({
     const refreshControls = useMemo(() => (
         <div className="topbar-right">
             <span className={online ? 'sync-status' : 'sync-status muted'} role="status"><i className="dot" />{!online ? labelText('已离线 · 恢复后自动更新') : error ? (hasLoaded ? labelText('更新失败 · 显示上次数据') : labelText('加载失败')) : '自动更新'}</span>
-            <JournalButton className="icon-button" aria-label={labelText('刷新数据')} disabled={loading} onClick={refresh}><RefreshCw size={15} className={loading ? 'spin' : ''} /></JournalButton>
+            <div className="topbar-controls">
+                <JournalButton className="icon-button" aria-label={labelText('刷新数据')} disabled={loading} onClick={refresh}><RefreshCw size={15} className={loading ? 'spin' : ''} /></JournalButton>
+                <ThemeToggle />
+            </div>
         </div>
     ), [error, hasLoaded, loading, online, refresh]);
 

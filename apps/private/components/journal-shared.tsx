@@ -10,7 +10,92 @@ import { ReportPlot, exact, formatTokens, useIsomorphicLayoutEffect, type Report
 export { HourlyChart, formatTokens } from './journal-charts';
 import { Activity as ReactActivity, memo, lazy, Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { Activity, ArrowDownLeft, ArrowUpRight, BookOpen, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Database, Folder, LayoutGrid, Terminal, Zap } from 'lucide-react';
+import { Activity, ArrowDownLeft, ArrowUpRight, BookOpen, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Database, Folder, LayoutGrid, Moon, Sun, Terminal, Zap } from 'lucide-react';
+
+export type JournalTheme = 'dark' | 'light';
+export const JOURNAL_THEME_KEY = 'codex-journal:theme';
+const themeListeners = new Set<() => void>();
+
+function readDomTheme(): JournalTheme {
+    if (typeof document === 'undefined') return 'dark';
+    return document.documentElement.classList.contains('light') ? 'light' : 'dark';
+}
+
+function readStoredTheme(): JournalTheme | null {
+    try {
+        const value = window.localStorage.getItem(JOURNAL_THEME_KEY);
+        return value === 'light' || value === 'dark' ? value : null;
+    } catch {
+        return null;
+    }
+}
+
+let themeSwitchRaf = 0;
+
+export function applyJournalTheme(next: JournalTheme, persist = true) {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const changed = readDomTheme() !== next || !root.classList.contains(next);
+    if (changed) {
+        root.classList.add('theme-switching');
+        root.classList.toggle('dark', next === 'dark');
+        root.classList.toggle('light', next === 'light');
+        root.style.colorScheme = next;
+        const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+        if (meta) meta.content = next;
+        void root.offsetWidth;
+        window.cancelAnimationFrame(themeSwitchRaf);
+        themeSwitchRaf = window.requestAnimationFrame(() => {
+            root.classList.remove('theme-switching');
+        });
+    }
+    if (persist) {
+        try {
+            window.localStorage.setItem(JOURNAL_THEME_KEY, next);
+        } catch { /* Restricted storage keeps the theme for the current session. */ }
+    }
+    for (const listener of themeListeners) listener();
+}
+
+function subscribeTheme(listener: () => void) {
+    themeListeners.add(listener);
+    if (typeof window === 'undefined') return () => { themeListeners.delete(listener); };
+    const onStorage = (event: StorageEvent) => {
+        if (event.key !== null && event.key !== JOURNAL_THEME_KEY) return;
+        const next: JournalTheme = event.newValue === 'light' ? 'light' : 'dark';
+        applyJournalTheme(next, false);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+        themeListeners.delete(listener);
+        window.removeEventListener('storage', onStorage);
+    };
+}
+
+export function useJournalTheme(): JournalTheme {
+    return useSyncExternalStore(subscribeTheme, readDomTheme, () => 'dark');
+}
+
+export const ThemeToggle = memo(function ThemeToggle() {
+    const theme = useJournalTheme();
+    useEffect(() => {
+        const stored = readStoredTheme();
+        if (stored && stored !== readDomTheme()) applyJournalTheme(stored, false);
+    }, []);
+    const next: JournalTheme = theme === 'dark' ? 'light' : 'dark';
+    const label = labelText(next === 'light' ? '切换到浅色模式' : '切换到深色模式');
+    return (
+        <JournalButton
+            className="icon-button theme-toggle"
+            aria-label={label}
+            title={label}
+            onClick={() => applyJournalTheme(next)}
+        >
+            <Sun size={15} className="theme-icon theme-icon-sun" aria-hidden="true" />
+            <Moon size={15} className="theme-icon theme-icon-moon" aria-hidden="true" />
+        </JournalButton>
+    );
+});
 
 export function ScrollbarVisibility() {
     useEffect(() => {

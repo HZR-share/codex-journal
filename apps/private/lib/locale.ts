@@ -158,6 +158,8 @@ const english:Record<string,string> = {
   "响应数据为空，请重试": "Empty response. Retry.",
   "请求超时，请稍后重试。": "Request timed out. Retry later.",
   "开始日期不能晚于结束日期": "Start date must precede end date",
-  "费用数据格式无效": "Invalid cost data"
+  "费用数据格式无效": "Invalid cost data",
+  "切换到浅色模式": "Switch to light mode",
+  "切换到深色模式": "Switch to dark mode"
 };
 export function labelText(key:string){return language==='en-US'?english[key]??key:key;}

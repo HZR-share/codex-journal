@@ -22,7 +22,7 @@ import {clearUsageCache, writeUsageCache} from '../lib/usage-cache';
 import {billingCacheScope,validBillingReport,validTotal,type BillingReport} from '../lib/billing-client-cache';
 import type {OverviewDay} from '../lib/billing-report';
 import type {usageReport} from '../lib/usage-report';
-import { feeMoney, resolveUsageRange, JournalPageHeading, NoteLoading, ScrollbarVisibility, WorkspaceLoading, RetainedPanel, OverviewStats, type ActivityExtent, FeeSummary, type FeeTotal, ActivityPanel, openUsageDay } from '../components/journal-shared';
+import { feeMoney, resolveUsageRange, JournalPageHeading, NoteLoading, ScrollbarVisibility, ThemeToggle, useJournalTheme, WorkspaceLoading, RetainedPanel, OverviewStats, type ActivityExtent, FeeSummary, type FeeTotal, ActivityPanel, openUsageDay } from '../components/journal-shared';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '../components/ui/dialog';
 import { useIsomorphicLayoutEffect } from '../components/journal-charts';
 import { Toaster } from '../components/ui/sonner';
@@ -1114,6 +1114,7 @@ export default function Journal({
     }
 
     const online = useJournalOnline();
+    const theme = useJournalTheme();
     const refreshControls = useMemo(() => (
         <div className="topbar-right">
             <span role="status" className={'sync-status ' + (!online || error || !synced ? 'muted' : '')}>
@@ -1124,9 +1125,12 @@ export default function Journal({
                         ? '已同步 · ' + safeFormatDate(shanghaiSyncFmt, synced)
                         : pendingDataset ? '—' : '等待首次同步'}
             </span>
-            <JournalButton className="icon-button" aria-label={labelText('刷新数据')} disabled={loading} onClick={refresh}>
-                <RefreshCw size={15} className={loading ? 'spin' : ''}/>
-            </JournalButton>
+            <div className="topbar-controls">
+                <JournalButton className="icon-button" aria-label={labelText('刷新数据')} disabled={loading} onClick={refresh}>
+                    <RefreshCw size={15} className={loading ? 'spin' : ''}/>
+                </JournalButton>
+                <ThemeToggle/>
+            </div>
         </div>
     ), [synced, error, hasLoaded, hasCachedData, pendingDataset, loading, online, refresh]);
 
@@ -1245,7 +1249,7 @@ export default function Journal({
    <Setting label="模型计价"><JournalButton className="button" onPointerEnter={()=>warmPanel('billing')} onFocus={()=>warmPanel('billing')} onClick={()=>{ warmPanel('billing'); setPriceSettings(true); }}>管理价格与汇率</JournalButton></Setting>
  </Card>
  <Card className="panel settings-panel"><div className="settings-title"><Download size={18}/><div><h2>导出与备份</h2><p>报告按所选范围导出，年度备份包含正文与历史</p></div></div><Setting label="用量报告"><JournalButton className="button" disabled={!!exporting} onClick={()=>exportReport('usage')}><Download size={13}/>{exporting==='usage'?labelText('正在导出…'):'导出用量报告'}</JournalButton></Setting><Setting label="费用报告"><JournalButton className="button" disabled={!!exporting} onClick={()=>exportReport('billing')}><Download size={13}/>{exporting==='billing'?labelText('正在导出…'):'导出费用明细'}</JournalButton></Setting><Setting label="私人备份"><JournalSelect aria-label="备份年份" value={String(year)} onChange={e=>setBackupYear(e.target.value)}>{backupYears.map(y=><option key={y} value={String(y)}>{y}</option>)}</JournalSelect><JournalButton className="button" disabled={backingUp || loading || !hasLoaded} onClick={exportBackup}><Download size={13}/>{backingUp?labelText('正在导出…'):'下载年度备份'}</JournalButton></Setting></Card></div></>}</RetainedPanel>
- </main></div><Toaster theme="dark" position="top-center" closeButton/></div></FirstJournalDay.Provider>;
+ </main></div><Toaster theme={theme} position="top-center" closeButton/></div></FirstJournalDay.Provider>;
 }
 function Setting({ label, children }: {
     label: string;
