@@ -1,6 +1,8 @@
 # Codex 手账 · 本机同步工具 (`sync-tool`)
 
-支持 `sessions` 和 `archived_sessions` 中的 `.jsonl` 与 `.jsonl.zst`。压缩日志优先使用 Python 3.14+ 自带的 `compression.zstd`。Windows 和 macOS 安装程序会在缺少解码器时安装兼容的二进制包。手动安装可在运行同步的解释器中执行 `python -m pip install zstandard`。缺少解码器、文件损坏或写入未完成时，同步会报告读取失败并暂停推进覆盖日期。文件修复后会自动重试。压缩文件变更后重新解压，未变更时复用缓存。
+支持 `sessions` 和 `archived_sessions` 中的 `.jsonl` 与 `.jsonl.zst`。压缩日志优先使用 Python 3.14+ 自带的 `compression.zstd`。Windows 和 macOS 安装程序会在缺少解码器时安装兼容的二进制包。手动安装可在运行同步的解释器中执行 `python -m pip install zstandard`。没有 Python 解码器时，也可以使用系统已安装的 `zstd` 命令。缺少解码器、文件损坏或写入未完成时，同步会报告读取失败并暂停推进覆盖日期。文件修复后会自动重试。
+
+压缩日志只有在整份解码、逐行解析成功且读取期间文件未变动时才参与同步。同步前会检查用量的时间、字段编码、数值范围和计数关系。例如，输入和输出相加与记录的总数不符时，会跳过整份压缩文件，其他文件仍可上传。升级后首次扫描会重新校验旧版缓存对应的压缩文件。普通日志仍允许读取已写完的行。修正之前已写入的异常记录需要另行对账。
 
 支持 macOS 和 Windows，需要 **Python 3.10+**，普通日志仅需 Python 标准库。
 

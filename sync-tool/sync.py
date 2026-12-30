@@ -414,6 +414,30 @@ def parse_records(records, meta=None, aliases=None, source_dirs=None, include_su
             cursor.update(state)
     return list(events.values())
 
+def _zstd_executable():
+    # Do not let Windows search the working directory or run a .bat/.cmd shim.
+    paths = os.get_exec_path()
+    if sys.platform == 'darwin':  # launchd often omits Homebrew from PATH.
+        paths += ['/opt/homebrew/bin', '/usr/local/bin']
+    for directory in paths:
+        candidate = pathlib.Path(directory) / ('zstd.exe' if os.name == 'nt' else 'zstd')
+        if candidate.is_absolute() and candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    raise OSError('zstd_unavailable')
+
+
+def _zstd_cli_lines(stream):
+    with subprocess.Popen([str(_zstd_executable()), '-qdc'], stdin=stream, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, bufsize=1024 * 1024) as process:
+        try:
+            yield from process.stdout
+            if process.wait():
+                raise ValueError('invalid_zstd')
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
 def _zstd_decoder():
     try:
         from compression import zstd
@@ -421,7 +445,7 @@ def _zstd_decoder():
         try:
             import zstandard
         except ImportError:
-            raise OSError('zstd_unavailable') from None
+            return None
         return zstandard.ZstdDecompressor().decompressobj, zstandard.ZstdError
     return zstd.ZstdDecompressor, zstd.ZstdError
 
@@ -429,7 +453,11 @@ def _zstd_decoder():
 def _zstd_lines(stream):
     # Frame boundaries can occur inside a JSON line. Require a complete final
     # frame even when a truncated archive ends just after a valid record.
-    decoder, error = _zstd_decoder()
+    backend = _zstd_decoder()
+    if backend is None:
+        yield from _zstd_cli_lines(stream)
+        return
+    decoder, error = backend
     frame = None
     tail = bytearray()
     complete = False
@@ -466,7 +494,85 @@ def read_records(path, on_error=None):
     No line contents or local paths are written to logs.
     """
     with open(path, 'rb', buffering=1024 * 1024) as f:
-        yield from decode_records(_zstd_lines(f) if str(path).endswith('.jsonl.zst') else f, on_error)
+        if str(path).endswith('.jsonl.zst'):
+            # A compressed archive is indivisible. Never salvage individual lines.
+            with closing(_zstd_lines(f)) as lines:
+                yield from archive_records(lines)
+        else:
+            yield from decode_records(f, on_error)
+
+
+def _invalid_constant(_):
+    raise ValueError('invalid_json_number')
+
+
+# A cached archive must have passed this version of the validation rules.
+ARCHIVE_VERSION = 'strict-zstd-v2'
+MAX_SAFE_COUNT = 2**53 - 1
+MIN_USAGE_TIME = datetime(2000, 1, 1, tzinfo=timezone.utc)
+
+
+def _archive_time(raw):
+    # Match cleanUsage in apps/private/lib/store.ts before combining files.
+    t = stamp(raw or '')
+    if t.tzinfo is None or not MIN_USAGE_TIME <= t <= datetime.now(timezone.utc) + timedelta(minutes=10):
+        raise ValueError('invalid_usage_time')
+    return t
+
+
+def _check_usage(value):
+    if not isinstance(value, dict) or not ('input_tokens' in value or 'output_tokens' in value):
+        raise ValueError('invalid_usage')
+    for field in FIELDS:
+        n = value.get(field, 0)
+        if type(n) is not int or not 0 <= n <= MAX_SAFE_COUNT:
+            raise ValueError('invalid_usage')
+    # Check the raw counters before normalize() can hide contradictions.
+    inputs, outputs = value.get('input_tokens', 0), value.get('output_tokens', 0)
+    total = inputs + outputs
+    if (total > MAX_SAFE_COUNT or value.get('total_tokens', total) != total
+            or value.get('cached_input_tokens', 0) > inputs
+            or value.get('reasoning_output_tokens', 0) > outputs):
+        raise ValueError('inconsistent_usage')
+
+
+def _check_archive_event(row):
+    # A JSON escape can introduce an unpaired surrogate even in valid UTF-8.
+    # Validate the outgoing fields after enrichment, before any row is merged.
+    for field in ('id', 'thread', 'title', 'project', 'model'):
+        text = row.get(field)
+        # JavaScript trim() also removes U+FEFF.
+        if not isinstance(text, str) or not text.replace('\ufeff', '').strip():
+            raise ValueError('invalid_usage_field')
+    if row['thread'].startswith('antigravity:') and not row['id'].startswith('antigravity:'):
+        raise ValueError('invalid_usage_source')
+    json.dumps(row, ensure_ascii=False, allow_nan=False).encode('utf-8')
+
+
+def archive_records(lines):
+    """Validate archives before allowing a parser to skip a bad counter reset."""
+    for line in lines:
+        record = json.loads(line.decode('utf-8'), parse_constant=_invalid_constant)
+        if not isinstance(record, dict):
+            raise ValueError('invalid_record')
+        kind, payload = record.get('type'), record.get('payload')
+        if kind == 'event_msg' and isinstance(payload, dict) and payload.get('type') == 'token_count':
+            # Codex also emits quota-only token_count events with null info.
+            info = payload.get('info')
+            if info is not None:
+                if not isinstance(info, dict):
+                    raise ValueError('invalid_token_info')
+                _check_usage(info.get('total_token_usage'))
+                if info.get('last_token_usage') is not None:
+                    _check_usage(info['last_token_usage'])
+                _archive_time(record.get('timestamp'))
+        elif kind == 'token_usage_record':
+            if not isinstance(payload, dict):
+                raise ValueError('invalid_token_record')
+            _check_usage(payload.get('usage'))
+            _check_usage(payload.get('thread_token_usage'))
+            _archive_time(record.get('timestamp'))
+        yield record
 
 
 def decode_records(lines, on_error):
@@ -709,6 +815,8 @@ def collect(home, aliases=None, cache_dir=None, include_summaries=True, index=No
             entry = cache_dir / (digest(str(path.absolute())) + '.json') if cache_dir else None
             signature = [file_signature(path), include_summaries, summary_cutoff] if summary_cutoff else [file_signature(path), include_summaries]
             signature.append('dual-stream-v1')
+            if path.suffix == '.zst':
+                signature.append(ARCHIVE_VERSION)
             rows = fingerprint = resume = checkpoint = None
             if entry:
                 active.add(entry.name)
@@ -740,6 +848,9 @@ def collect(home, aliases=None, cache_dir=None, include_summaries=True, index=No
                 except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
                     pass
             before = failures
+            if rows is not None and path.suffix == '.zst' and file_signature(path) != signature[0]:
+                failed('changed_during_read')
+                continue
             if rows is None:
                 dirs = set()
                 # Compressed byte offsets cannot resume a plain JSON parser.
@@ -755,8 +866,11 @@ def collect(home, aliases=None, cache_dir=None, include_summaries=True, index=No
                         failed('changed_during_read')
                     # Appends can contribute fully decoded lines. If a file was
                     # replaced, truncated or rewritten, none of this read is stable.
-                    if after[:2] != signature[0][:2] or after[2] <= signature[0][2]:
+                    if path.suffix == '.zst' or after[:2] != signature[0][:2] or after[2] <= signature[0][2]:
                         continue
+            if path.suffix == '.zst' and not (index and fingerprint and fingerprint in index.confirmed):
+                for row in rows:
+                    _check_archive_event(row)
             events.update((row['id'], row) for row in rows)
             if entry and fingerprint is None and before == failures:
                 threads = sorted({row['thread'] for row in rows})
@@ -771,9 +885,9 @@ def collect(home, aliases=None, cache_dir=None, include_summaries=True, index=No
                     pass
             if index is not None:
                 index.add(rows, fingerprint=fingerprint)
-        except (OSError, ValueError, TypeError, AttributeError, OverflowError) as exc:
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError) as exc:
             if path.suffix == '.zst':
-                failed('zstd_requires_python_3.14_or_zstandard' if exc.args == ('zstd_unavailable',) else 'unreadable_zstd')
+                failed('zstd_requires_python_3.14_or_zstandard_or_cli' if exc.args == ('zstd_unavailable',) else 'unreadable_zstd')
                 continue
             # A malformed token record must not prevent other sessions syncing.
             failed('unreadable_file')
@@ -1019,22 +1133,29 @@ _AG_MODEL_RE = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,99}')
 _UUID_RE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 
 
-def _iter_antigravity_records(records, conversation, seen=None):
+def _iter_antigravity_records(records, conversation, seen=None, *, archive=False):
     seen = set() if seen is None else seen
     for row in records:
         if row.get('type') != 'PLANNER_RESPONSE' or row.get('source') != 'MODEL' or row.get('status') != 'DONE':
             continue
         step, uncached, cached, output = (row.get(k) for k in ('step_index', 'input_tokens', 'cache_read_tokens', 'output_tokens'))
-        if not all(type(n) is int and 0 <= n <= 2**53-1 for n in (step, uncached, cached, output)):
+        if not all(type(n) is int and 0 <= n <= MAX_SAFE_COUNT for n in (step, uncached, cached, output)):
+            if archive:
+                raise ValueError('invalid_antigravity_usage')
             continue
         total = uncached + cached + output
-        if not 0 < total <= 2**53-1:
-            continue
-        try:
-            timestamp = stamp(row.get('created_at') or '')
-            if timestamp.tzinfo is None:
+        if archive:
+            timestamp = _archive_time(row.get('created_at'))
+            if total > MAX_SAFE_COUNT:
+                raise ValueError('invalid_antigravity_total')
+        else:
+            try:
+                timestamp = stamp(row.get('created_at') or '')
+                if timestamp.tzinfo is None:
+                    continue
+            except (ValueError, TypeError, AttributeError):
                 continue
-        except (ValueError, TypeError, AttributeError):
+        if not 0 < total <= MAX_SAFE_COUNT:
             continue
         day = timestamp.astimezone(HK).date().isoformat()
         event_id = 'antigravity:' + digest([conversation, step])
@@ -1054,7 +1175,8 @@ def _iter_antigravity_records(records, conversation, seen=None):
 
 def antigravity_usage(path, conversation, failed):
     """Yield usage only. The title and thread are attached outside the cache."""
-    yield from _iter_antigravity_records(read_records(path, failed), conversation)
+    yield from _iter_antigravity_records(read_records(path, failed), conversation,
+                                        archive=str(path).endswith('.jsonl.zst'))
 
 
 def read_antigravity_session(path, conversation, failed, resume=None):
@@ -1316,7 +1438,7 @@ def collect_antigravity(gemini_home, cache_dir=None, scan=None, aliases=None, kn
             try:
                 entry = cache_dir / (digest([folder, conversation]) + '.json') if cache_dir else None
                 signature = file_signature(path)
-                cache_signature = [signature, 'full']
+                cache_signature = [signature, ARCHIVE_VERSION if path.suffix == '.zst' else 'full']
                 before = failures
                 if entry:
                     active.add(entry.name)
@@ -1331,7 +1453,7 @@ def collect_antigravity(gemini_home, cache_dir=None, scan=None, aliases=None, kn
                     if after != signature:
                         if before == failures:
                             failed('changed_during_read')
-                        if after[:2] != signature[:2] or after[2] <= signature[2]:
+                        if path.suffix == '.zst' or after[:2] != signature[:2] or after[2] <= signature[2]:
                             continue
                     fingerprint = None
                     if entry and before == failures:
@@ -1343,12 +1465,18 @@ def collect_antigravity(gemini_home, cache_dir=None, scan=None, aliases=None, kn
                         except OSError:
                             pass
                 else:
+                    if path.suffix == '.zst' and file_signature(path) != signature:
+                        failed('changed_during_read')
+                        continue
                     rows, fingerprint = cached
+                if path.suffix == '.zst' and not (scan and fingerprint and fingerprint in scan.confirmed):
+                    for row in rows:
+                        _check_archive_event({**row, 'thread': thread, 'title': short_title, **proj})
                 for row in rows:
                     events.setdefault(row['id'], {**row, 'thread': thread, 'title': short_title, **proj})
                 if scan is not None:
                     scan.add(rows, fingerprint=fingerprint)
-            except OSError:
+            except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
                 failed('transcript')
     if not failures and (active or not scan or not scan.confirmed):
         prune_cache(cache_dir, active)
@@ -1603,7 +1731,10 @@ def usage_pairs(home):
             continue
         for file in _walk_jsonl(path,failed):
             audit = []
+            signature = file_signature(file) if file.suffix == '.zst' else None
             rows = parse_records(read_records(file,failed),include_summaries=False,audit=audit)
+            if signature is not None and signature != file_signature(file):
+                failed('changed_during_read')
             present.update(row['id'] for row in rows)
             for pair in audit:
                 candidates[pair['drop']] = pair
