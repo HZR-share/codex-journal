@@ -1112,11 +1112,39 @@ def configure(cfg):
         write_json(path, settings, fsync=True)
 
 
+def begin_local_sync(site, token, scope, state, idle):
+    """An address alone cannot distinguish an existing DB from a reset or restored one."""
+    previous = state.get('receipt')
+    if not isinstance(previous, str) or not _UUID_RE.fullmatch(previous):
+        previous = None
+    try:
+        reply = request(site, '/api/sync', token, dict(action='beginLocalSync',
+                        scope=scope, previous=previous, idle=bool(previous and idle)))
+    except urllib.error.HTTPError as error:
+        # Pre-receipt servers reject a POST without an events array. Never
+        # trust the old checkpoint in that case, and never ignore auth errors.
+        if error.code in (400, 404, 405):
+            return {}, False
+        raise
+    if (not isinstance(reply, dict) or reply.get('localSyncVersion') != 1
+            or type(reply.get('resume')) is not bool
+            or not isinstance(reply.get('session'), str) or not _UUID_RE.fullmatch(reply['session'])
+            or (reply['resume'] and not previous)):
+        raise RuntimeError('Invalid local sync acknowledgement')
+    return {'localSync': dict(scope=scope, session=reply['session'], batch=0)}, reply['resume']
+
+
 def confirmed_upload(site, path, token, events, device, final=False, **extra):
     """Checkpoint only a fully acknowledged batch; publication is independent."""
+    local = extra.get('localSync')
+    if local:
+        extra['localSync'] = local.copy()
     reply = request(site, path, token, dict(events=events, device=device, final=final, **extra))
     if not isinstance(reply, dict) or reply.get('ok') is not True or reply.get('complete') is not final:
         raise RuntimeError('Usage batch was not confirmed')
+    if local and (reply.get('session') != local['session'] or type(reply.get('batch')) is not int
+                  or reply['batch'] != local['batch']):
+        raise RuntimeError('Local sync session or batch changed')
     accepted = reply.get('accepted')
     filtered = reply.get('filtered', 0)
     expected = 0
@@ -1125,6 +1153,10 @@ def confirmed_upload(site, path, token, events, device, final=False, **extra):
         raise RuntimeError('Usage batch count mismatch')
     if path == '/api/sync/antigravity' and reply.get('source') != 'antigravity':
         raise RuntimeError('Antigravity usage import was not confirmed')
+    # Antigravity's empty final commits device coverage. A later Codex seal
+    # must be able to tell whether that transaction survived a DB rollback.
+    if local and (events or (final and path == '/api/sync/antigravity')):
+        local['batch'] += 1
     return reply
 
 
@@ -1483,8 +1515,7 @@ def collect_antigravity(gemini_home, cache_dir=None, scan=None, aliases=None, kn
     return sorted(events.values(), key=lambda e: (e['occurred'], e['id'])), failures
 
 
-def sync_antigravity(config, site, token, previous, events, failures, scan, retry_final, defer):
-    hashes = scan.event_hashes(events, previous, failures)
+def sync_antigravity(config, site, token, previous, events, failures, hashes, retry_final, defer, **identity):
     pending = [event for event in events if previous.get(event['id']) != hashes[event['id']]]
     if not events or (not pending and (not retry_final or failures)):
         return previous, 0, retry_final
@@ -1494,14 +1525,14 @@ def sync_antigravity(config, site, token, previous, events, failures, scan, retr
         'coverage_end': max(event['day'] for event in events),
     }
     for batch in iter_batches(pending):
-        confirmed_upload(site, '/api/sync/antigravity', token, batch, device)
+        confirmed_upload(site, '/api/sync/antigravity', token, batch, device, **identity)
     # Record fully acknowledged rows separately from coverage. A subsequent
     # clean scan can finalize even if there are no changed rows to upload.
     needs_final = True
     if not failures:
         try:
             reply = confirmed_upload(site, '/api/sync/antigravity', token, [], device,
-                                     final=True, deferPublication=defer)
+                                     final=True, deferPublication=defer, **identity)
             needs_final = reply.get('publication') == 'retry' and not defer
         except (OSError, ValueError, RuntimeError) as error:
             logging.warning('Antigravity final confirmation deferred (%s)', type(error).__name__)
@@ -1522,11 +1553,11 @@ def sync_once(config,token=None,preview=False):
     site = valid_site_url(config.get('site') or SITE)
     if not preview and not site:
         raise RuntimeError('Site URL is not configured; run the installer or set site in config.json')
-    statepath = ROOT / 'state.json'
-    persist_state = bool(not preview and site and not site.startswith('http://127.0.0.1:') and not site.startswith('http://localhost:'))
-    state = _load_state(statepath, 'Sync state') if persist_state else {}
-    # An old, unscoped checkpoint is not proof of delivery to this server.
+    local = urllib.parse.urlsplit(site).hostname in ('127.0.0.1', 'localhost', '::1')
     destination = digest([site, config.get('deviceId', 'local-preview'), JOURNAL_ZONE])
+    statepath = ROOT / 'local-receipts-v1' / (destination + '.json') if local else ROOT / 'state.json'
+    state = {} if preview else _load_state(statepath, 'Sync state')
+    # An old, unscoped checkpoint is not proof of delivery to this server.
     if state.get('destination') != destination:
         state = {}
     session_files = state.get('sessionFiles') if isinstance(state.get('sessionFiles'), list) else ()
@@ -1573,13 +1604,26 @@ def sync_once(config,token=None,preview=False):
     device={'id':config.get('deviceId','local-preview'),'name':config.get('name',socket.gethostname()),'coverage_start':first_day,'coverage_end':max(today,last_day)}
     previous = (state.get('hashes') if isinstance(state.get('hashes'), dict) else {})
     hashes = index.event_hashes(es, previous, failures)
+    antigravity_hashes = (state.get('antigravityHashes') if isinstance(state.get('antigravityHashes'), dict) else {})
+    anti_current = anti_scan.event_hashes(antigravity, antigravity_hashes, antigravity_failures) if anti_enabled else {}
+    identity = {}
+    if local:
+        idle = (hashes == previous and (not anti_enabled or
+                (anti_current == antigravity_hashes and not state.get('antigravityPendingFinal'))))
+        identity, resume = begin_local_sync(site, token, destination, state, idle)
+        if not identity and state:
+            # A legacy server cannot certify its writes. Retire this collector's
+            # receipt before sending any data, including a failed downgrade run.
+            statepath.unlink(missing_ok=True)
+        if not resume:
+            # All rows, including cached rows, must reach a replacement DB.
+            previous, antigravity_hashes, state, anti_saved_files = {}, {}, {}, ()
     pending = [event for event in es if previous.get(event['id']) != hashes[event['id']]]
     accepted = filtered = 0
     for batch in iter_batches(pending):
-        reply = confirmed_upload(site, '/api/sync', token, batch, device)
+        reply = confirmed_upload(site, '/api/sync', token, batch, device, **identity)
         accepted += reply['accepted']
         filtered += reply.get('filtered', 0)
-    antigravity_hashes = (state.get('antigravityHashes') if isinstance(state.get('antigravityHashes'), dict) else {})
     antigravity_status = {'antigravityEvents': len(antigravity), 'antigravityReadFailures': antigravity_failures}
     anti_final = bool(state.get('antigravityPendingFinal', False))
     anti_files = list(anti_saved_files)
@@ -1587,7 +1631,7 @@ def sync_once(config,token=None,preview=False):
         try:
             antigravity_hashes, count, anti_final = sync_antigravity(
                 config, site, token, antigravity_hashes, antigravity, antigravity_failures,
-                anti_scan, anti_final, defer=not failures)
+                anti_current, anti_final, defer=not failures, **identity)
             anti_files = sorted(anti_scan.confirmed_files()) if not antigravity_failures else []
             antigravity_status['antigravityPendingFinal'] = anti_final
             antigravity_status['antigravityUploaded'] = count
@@ -1598,13 +1642,18 @@ def sync_once(config,token=None,preview=False):
         antigravity_status['antigravityUploaded'] = 0
     publication = 'pending'
     if not failures:
-        reply = confirmed_upload(site, '/api/sync', token, [], device, final=True)
+        reply = confirmed_upload(site, '/api/sync', token, [], device, final=True, **identity)
         publication = reply.get('publication', 'unknown')
     else:
-        # Do not discard hashes of files skipped during an incomplete scan.
+        # Seal acknowledged rows only. A bad file must not force a full replay
+        # of all good files, or finalize coverage for the incomplete scan.
+        if identity:
+            reply = confirmed_upload(site, '/api/sync', token, [], device, localCheckpoint=True, **identity)
+            if reply.get('localCheckpoint') is not True:
+                raise RuntimeError('Local checkpoint was not confirmed')
         hashes = {**previous, **hashes}
-    if persist_state:
-        ROOT.mkdir(parents=True,exist_ok=True)
+    if not local or (identity and not antigravity_status.get('antigravitySyncFailed')):
+        statepath.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         checkpoint = {
             'destination': destination,
             'hashes': hashes, 'hadMetadata': index.had_metadata,
@@ -1612,6 +1661,8 @@ def sync_once(config,token=None,preview=False):
             'antigravityHashes': antigravity_hashes,
             'antigravityPendingFinal': anti_final, 'antigravityFiles': anti_files,
         }
+        if local:
+            checkpoint['receipt'] = identity['localSync']['session']
         # Heartbeats are recorded by the server and the log. Avoid rewriting
         # thousands of hashes every five minutes when no progress changed.
         if any(state.get(key) != value for key, value in checkpoint.items()):
