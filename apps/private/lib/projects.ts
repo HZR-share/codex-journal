@@ -33,7 +33,12 @@ function improvesName(p:Pick<Project,'name'|'name_origin'|'name_quality'>,next:R
 
 // A replay usually brings known sources and threads. Look up the complete
 // batch first. A split thread may legitimately belong to a different project.
-export async function registerProjects(input:Registration[]){
+export async function registerProjects(input:Registration[],transaction?:D1PreparedStatement[]){
+ // Local sync must commit project links and usage under one receipt guard.
+ async function submit(group:D1PreparedStatement[]){
+  if(transaction)transaction.push(...group);
+  else await db().batch(group);
+ }
  const seen=new Set<string>();
  const entries:(Registration&ReturnType<typeof projectSource>)[]=[];
  for(const item of input){
@@ -77,25 +82,25 @@ export async function registerProjects(input:Registration[]){
    const statements=await registrationStatements(e);
    // Keep a registration indivisible and preserve ordering across batches.
    if(pending.length+statements.length>48){
-    await db().batch(pending);
+    await submit(pending);
     pending=[];
    }
    pending.push(...statements);
    if(e.sourceAlias)last.clear();
    last.set(e.key,signature);
   }
-  if(pending.length)await db().batch(pending);
+  if(pending.length)await submit(pending);
  }
- if(links.length)await db().prepare(`INSERT OR IGNORE INTO thread_projects(thread,project_id)
+ if(links.length)await submit([db().prepare(`INSERT OR IGNORE INTO thread_projects(thread,project_id)
   SELECT json_extract(req.value,'$[0]'),s.project_id FROM json_each(?) req
-  JOIN project_sources s ON s.source_key=json_extract(req.value,'$[1]')`).bind(JSON.stringify(links)).run();
+  JOIN project_sources s ON s.source_key=json_extract(req.value,'$[1]')`).bind(JSON.stringify(links))]);
  if(migrations.length){
   const stmts=migrations.map(([thread,key,legacyKey])=>db().prepare(`UPDATE thread_projects
    SET project_id=(SELECT project_id FROM project_sources WHERE source_key=?)
    WHERE thread=? AND EXISTS(SELECT 1 FROM project_sources WHERE source_key=?)
     AND project_id<>(SELECT project_id FROM project_sources WHERE source_key=?)
     AND project_id IN (SELECT project_id FROM project_sources WHERE source_key=?)`).bind(key,thread,key,key,legacyKey));
-  for(let i=0;i<stmts.length;i+=48)await db().batch(stmts.slice(i,i+48));
+  for(let i=0;i<stmts.length;i+=48)await submit(stmts.slice(i,i+48));
  }
 }
 // Resolve the destination inside the write transaction. A project merged

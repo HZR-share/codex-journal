@@ -181,5 +181,103 @@ for(let i=0;i<2;i++){
 }
 await repairUsage('restore',[pair]);
 assert.deepEqual(readTwin(),originalTwin);
+ // A checkpoint belongs to this database and one collector only. Backups
+ // taken mid-upload, concurrent runs and resets cannot acknowledge a delta.
+ const scope='b'.repeat(64),loopback='http://127.0.0.1:5175/api/sync';
+ const localPost=(payload,url=loopback)=>syncUsage(new Request(url,{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+ }),'codex');
+ const begin=async(previous=null,idle=false)=>{
+  const res=await localPost({action:'beginLocalSync',scope,previous,idle});
+  assert.equal(res.status,200);
+  const info=await res.json();
+  assert.equal(info.localSyncVersion,1);
+  return info;
+ };
+ const localUpload=(session,rows=[],final=false,batch=0)=>localPost({events:rows,device,final,localSync:{scope,session,batch}});
+ const probe={action:'beginLocalSync',scope,previous:null,idle:false};
+ assert.equal((await localPost(probe,'https://private.test/api/sync')).status,400);
+ assert.equal((await localPost({...probe,scope:'bad'})).status,400);
+ const partial=await begin();
+ const partialBody={device:{...device,id:'partial'},events:[],localCheckpoint:true,final:false,localSync:{scope,session:partial.session,batch:0}};
+ assert.equal((await localPost({...partialBody,final:true})).status,400);
+ const partialAck=await (await localPost(partialBody)).json();
+ assert.equal(partialAck.complete,false);
+ assert.equal(partialAck.localCheckpoint,true);
+ assert.equal(sql.prepare("SELECT count(*) n FROM devices WHERE id='partial'").get().n,0);
+ assert.equal((await begin(partial.session,true)).resume,true);
+ const first=await begin();
+ assert.equal(first.resume,false);
+ const added={...events[0],id:'local-new'};
+ assert.equal((await (await localUpload(first.session,[added])).json()).session,first.session);
+ // Snapshot after batch 0, then restore it after batch 1 was acknowledged.
+ const saved=sql.prepare("SELECT key,value FROM settings WHERE key GLOB 'local_sync_v1:*'").get();
+ const more={...added,id:'more'};
+ for(let i=0;i<2;i++){
+  const confirmed=await localUpload(first.session,[more],false,1);
+  assert.equal(confirmed.status,200);
+  assert.equal((await confirmed.json()).batch,1);
+ }
+ sql.prepare('DELETE FROM events WHERE id=?').run(more.id);
+ sql.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(saved.key,saved.value);
+ assert.equal((await localUpload(first.session,[],true,2)).status,409);
+ assert.equal((await localUpload(first.session,[more],false,2)).status,409);
+ const interrupted=await begin(first.session,true);
+ assert.equal(interrupted.resume,false);
+ const rejected={...added,id:'stale'};
+ assert.equal((await localUpload(first.session,[rejected])).status,409);
+ assert.equal(sql.prepare("SELECT count(*) n FROM events WHERE id='stale'").get().n,0);
+ assert.equal((await localUpload(interrupted.session,[added])).status,200);
+ for(let i=0;i<2;i++){
+  const ack=await localUpload(interrupted.session,[],true,1);
+  assert.equal(ack.status,200);
+  assert.equal((await ack.json()).session,interrupted.session);
+ }
+ assert.equal((await localUpload(interrupted.session,[rejected])).status,409);
+ const idle=await begin(interrupted.session,true);
+ assert.equal(idle.resume,true);
+ assert.equal(idle.session,interrupted.session);
+ const delta=await begin(idle.session);
+ assert.equal(delta.resume,true);
+ assert.notEqual(delta.session,idle.session);
+ assert.equal((await localUpload(idle.session,[],true)).status,409);
+ assert.equal((await localUpload(delta.session,[],true)).status,200);
+ // Replaying identical rows does not invalidate another collector. A
+ // conflicting overwrite invalidates both active and completed receipts.
+ await upload([added]);
+ assert.equal((await begin(delta.session,true)).resume,true);
+ const other='a'.repeat(64);
+ const second=await (await localPost({...probe,scope:other})).json();
+ const otherUpload=(rows,batch,final=false)=>localPost({device,events:rows,final,localSync:{scope:other,session:second.session,batch}});
+ assert.equal((await otherUpload([{...added,input:128,total:130}],0)).status,200);
+ assert.equal((await localUpload(delta.session,[],true)).status,409);
+ assert.equal((await otherUpload([],1,true)).status,200);
+ assert.equal((await begin(delta.session,true)).resume,false);
+ const active=await begin();
+ assert.equal((await localUpload(active.session,[added])).status,200);
+ await upload([{...added,input:128,total:130}]);
+ assert.equal((await localUpload(active.session,[],true,1)).status,409);
+ // The Antigravity final writes a device even with no usage rows. Losing
+ // that transaction must prevent the following Codex seal from succeeding.
+ const paired=await begin();
+ const agDevice={...device,id:'antigravity:'+'7'.repeat(64)};
+ const finishOther=()=>syncUsage(new Request(loopback+'/antigravity',{
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({events:[],device:agDevice,final:true,deferPublication:true,
+    localSync:{scope,session:paired.session,batch:0}})
+ }),'antigravity');
+ const marker=sql.prepare('SELECT value FROM settings WHERE key=?').get(saved.key);
+ for(let i=0;i<2;i++)assert.equal((await finishOther()).status,200);
+ assert.ok(sql.prepare('SELECT id FROM devices WHERE id=?').get(agDevice.id));
+ sql.prepare('DELETE FROM devices WHERE id=?').run(agDevice.id);
+ sql.prepare('UPDATE settings SET value=? WHERE key=?').run(marker.value,saved.key);
+ assert.equal((await localUpload(paired.session,[],true,1)).status,409);
+ assert.equal((await finishOther()).status,200);
+ assert.equal((await localUpload(paired.session,[],true,1)).status,200);
+ assert.ok(sql.prepare('SELECT id FROM devices WHERE id=?').get(agDevice.id));
+ const replacement=await begin();
+ assert.equal((await localUpload(replacement.session,[],true)).status,200);
+ sql.exec('DELETE FROM events');
+ assert.equal((await begin(replacement.session,true)).resume,false);
  console.log(JSON.stringify(results));
 }finally{globalThis.fetch=original;sql.close();}

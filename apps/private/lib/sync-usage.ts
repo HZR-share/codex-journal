@@ -1,3 +1,4 @@
+import {beginLocalSync,localBatch} from './local-sync';
 import {reconcileHours} from './legacy-hours';
 import {rememberLegacyMaterial} from './writing-material';
 import {refreshModelPrices} from './model-price-sync';
@@ -15,11 +16,22 @@ export async function syncUsage(req:Request,source:Source){
  try{
   writeGuard(req);
   const payload=await body(req);
+  if(source==='codex'&&payload.action==='beginLocalSync')
+   return await beginLocalSync(req,payload.scope,payload.previous,payload.idle);
   if(!Array.isArray(payload.events)||payload.events.length>300)throw Error('每个请求最多 300 条用量记录');
   const device=payload.device;
   if(!device||typeof device!=='object'||Array.isArray(device)||typeof device.id!=='string'||!device.id.trim()||!validDay(device.coverage_start)||!validDay(device.coverage_end)||device.coverage_start>device.coverage_end)throw Error('设备或覆盖日期无效');
   if(source==='antigravity' ? !antigravityId.test(device.id) : /^antigravity:/.test(device.id))throw Error('用量来源标识无效');
-
+  // An incomplete scan may acknowledge the good rows without finalizing
+  // coverage, publishing a calendar or changing the device heartbeat.
+  const partial=payload.localCheckpoint===true;
+  if(partial&&(!payload.localSync||source!=='codex'||payload.final!==false||payload.events.length))
+   throw Error('本机同步请求无效');
+  const seal=partial||(source==='codex'&&payload.final===true&&payload.events.length===0);
+  // An empty Antigravity final writes device coverage before Codex seals.
+  const advance=payload.events.length>0||(source==='antigravity'&&payload.final===true);
+  const local=payload.localSync===undefined?undefined:await localBatch(req,payload.localSync,seal,advance);
+  if(local===null)return json({error:'本机同步已失效，请重新同步'},409);
 
   let antigravityWorkspaceUpdated=false;
   const incoming = (payload.events as RawUsage[]).map(raw=>{
@@ -43,14 +55,14 @@ export async function syncUsage(req:Request,source:Source){
   const [{events,hours,pending,cleanup}]=await Promise.all([
    reconcileHours(incoming,source),rememberLegacyMaterial(incoming.map(({event})=>event.day))
   ]);
+  const registrations:D1PreparedStatement[]=[];
   await registerProjects(events.map(({event,raw,hasWorkspace})=>({
    thread:event.thread,label:event.project,
    sourceKey:(source==='codex'||hasWorkspace)&&typeof raw.sourceKey==='string'?raw.sourceKey:undefined,
    sourceName:source==='antigravity'&&!hasWorkspace?event.project:typeof raw.sourceName==='string'?raw.sourceName:undefined,
    sourceAlias:(source==='antigravity'&&!hasWorkspace)||raw.sourceAlias===true,
    migrateFromLegacySourceKey:source==='antigravity'&&hasWorkspace?'legacy:Antigravity':undefined
-  })));
-  if(antigravityWorkspaceUpdated)await pruneEmptyLegacyProject('legacy:Antigravity');
+  })),local?registrations:undefined);
   const statements=events.map(({event:e})=>db().prepare(`
    INSERT INTO events(id,day,occurred,thread,title,summary,project,model,input,cached,output,reasoning,total,source,reasoning_known)
    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
@@ -94,7 +106,13 @@ export async function syncUsage(req:Request,source:Source){
     coverage_start=min(devices.coverage_start,excluded.coverage_start),coverage_end=max(devices.coverage_end,excluded.coverage_end)`)
    .bind(device.id.trim().slice(0,100),source==='antigravity'?'Antigravity':(typeof device.name==='string'&&device.name.trim()?device.name.trim():'我的电脑').slice(0,100),
     new Date().toISOString(),device.coverage_start,device.coverage_end));
+  if(local){
+   statements.unshift(local.guard,...registrations);
+   statements.push(local.position);
+  }
   if(statements.length)await db().batch(statements);
+  if(antigravityWorkspaceUpdated)await pruneEmptyLegacyProject('legacy:Antigravity');
+  if(partial)return json({ok:true,...local?.ack,localCheckpoint:true,accepted:0,complete:false});
   let publication='pending';
   if(complete && !(source==='antigravity' && payload.deferPublication===true)){
    // Coverage and price discovery depend on the committed
@@ -105,6 +123,6 @@ export async function syncUsage(req:Request,source:Source){
    ]);
    try{publication=await reconcilePublicCalendar(false);}catch{publication='retry';console.error('公开日历更新失败');}
   }
-  return json({ok:true,accepted:incoming.length,filtered:0,...(pending.length?{staged:pending.length}:{}),complete,publication,...(source==='antigravity'?{source}:{})});
+  return json({ok:true,...local?.ack,accepted:incoming.length,filtered:0,...(pending.length?{staged:pending.length}:{}),complete,publication,...(source==='antigravity'?{source}:{})});
  }catch(error){return errorResponse(error);}
 }
