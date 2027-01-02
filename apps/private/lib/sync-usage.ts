@@ -7,7 +7,7 @@ import {reconcilePublicCalendar} from './public-calendar';
 import {body,cleanUsage,db,errorResponse,json,validDay,writeGuard} from './store';
 
 const antigravityId = /^antigravity:[a-f0-9]{64}$/;
-const antigravityFields = new Set(['id','day','thread','title','model','occurred','input','cached','output','reasoning','total','project','sourceKey','sourceName','sourceAlias']);
+const antigravityFields = new Set(['id','day','thread','title','summary','model','occurred','input','cached','output','reasoning','total','project','sourceKey','sourceName','sourceAlias']);
 type Source = 'codex' | 'antigravity';
 type RawUsage = Parameters<typeof cleanUsage>[0];
 
@@ -28,13 +28,14 @@ export async function syncUsage(req:Request,source:Source){
     if(!antigravityId.test(String(raw.id))||!antigravityId.test(String(raw.thread))||raw.reasoning!==0||
         Object.keys(raw).some(key=>!antigravityFields.has(key))||
         (raw.project!==undefined&&typeof raw.project!=='string')||
+        (raw.summary!==undefined&&typeof raw.summary!=='string')||
         (raw.sourceKey!==undefined&&typeof raw.sourceKey!=='string')||
         (raw.sourceName!==undefined&&typeof raw.sourceName!=='string')||
         (raw.sourceAlias!==undefined&&typeof raw.sourceAlias!=='boolean'))throw Error('Antigravity 用量字段无效');
     const explicitProject=typeof raw.project==='string'?raw.project.trim():'';
     const hasWorkspace=Boolean((explicitProject&&explicitProject!=='Antigravity')||(typeof raw.sourceKey==='string'&&raw.sourceKey.trim()));
     if(hasWorkspace)antigravityWorkspaceUpdated=true;
-    return {event:cleanUsage({...raw,project:hasWorkspace?(explicitProject||'未分类项目'):'Antigravity',summary:''}),raw,hasWorkspace};
+    return {event:cleanUsage({...raw,project:hasWorkspace?(explicitProject||'未分类项目'):'Antigravity',summary:typeof raw.summary==='string'?raw.summary:''}),raw,hasWorkspace};
    }
    if(/^(?:antigravity|retained):/.test(String(raw.id))||/^antigravity:/.test(String(raw.thread)))throw Error('用量来源标识无效');
    return {event:cleanUsage(raw),raw,hasWorkspace:false};

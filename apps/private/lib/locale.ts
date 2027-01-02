@@ -47,7 +47,7 @@ const english:Record<string,string> = {
   "操作": "Actions",
   "编辑": "Edit",
   "设置": "Settings",
-  "每日模型": "Daily models",
+  "当日模型": "Daily models",
   "模型用量": "Model usage",
   "当天暂无用量记录": "No usage today",
   "用量分析": "Usage analysis",

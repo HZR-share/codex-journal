@@ -1019,7 +1019,7 @@ _AG_MODEL_RE = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,99}')
 _UUID_RE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 
 
-def _iter_antigravity_records(records, conversation, seen=None):
+def _iter_antigravity_records(records, conversation, seen=None, include_summaries=False):
     seen = set() if seen is None else seen
     for row in records:
         if row.get('type') != 'PLANNER_RESPONSE' or row.get('source') != 'MODEL' or row.get('status') != 'DONE':
@@ -1044,20 +1044,27 @@ def _iter_antigravity_records(records, conversation, seen=None):
         model = row.get('model')
         if not isinstance(model, str) or not _AG_MODEL_RE.fullmatch(model):
             model = '未知模型'
-        yield {
+        item = {
             'id': event_id, 'model': model,
             'occurred': timestamp.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z'),
             'day': day, 'input': uncached + cached, 'cached': cached,
             'output': output, 'reasoning': 0, 'total': total,
         }
+        if include_summaries:
+            content = row.get('content')
+            if isinstance(content, str) and content.strip():
+                extracted = '\n'.join(work_sentences(content))
+                if extracted:
+                    item['summary'] = extracted[:1500]
+        yield item
 
 
-def antigravity_usage(path, conversation, failed):
+def antigravity_usage(path, conversation, failed, include_summaries=False):
     """Yield usage only. The title and thread are attached outside the cache."""
-    yield from _iter_antigravity_records(read_records(path, failed), conversation)
+    yield from _iter_antigravity_records(read_records(path, failed), conversation, include_summaries=include_summaries)
 
 
-def read_antigravity_session(path, conversation, failed, resume=None):
+def read_antigravity_session(path, conversation, failed, resume=None, include_summaries=False):
     with path.open('rb', buffering=1024 * 1024) as stream:
         checksum = None
         rows = []
@@ -1083,12 +1090,17 @@ def read_antigravity_session(path, conversation, failed, resume=None):
                 complete = line.endswith(b'\n')
                 yield line
 
-        rows.extend(_iter_antigravity_records(decode_records(lines(), failed), conversation, seen))
+        rows.extend(_iter_antigravity_records(decode_records(lines(), failed), conversation, seen, include_summaries=include_summaries))
         prefix = checksum.hexdigest() if complete else None
         return rows, prefix
 
 
 ANTIGRAVITY_FIELDS = frozenset(('id', 'model', 'occurred', 'day', 'input', 'cached', 'output', 'reasoning', 'total'))
+ANTIGRAVITY_OPTIONAL_FIELDS = ANTIGRAVITY_FIELDS | frozenset(('summary',))
+
+
+def _valid_antigravity_row(row):
+    return isinstance(row, dict) and ANTIGRAVITY_FIELDS <= row.keys() <= ANTIGRAVITY_OPTIONAL_FIELDS
 
 
 def _load_antigravity_cache(entry, signature, scan=None, fp_context=None):
@@ -1101,7 +1113,7 @@ def _load_antigravity_cache(entry, signature, scan=None, fp_context=None):
             return None, None
         confirmed = scan is not None and fp_context is not None and fingerprint in scan.confirmed
         if cached == signature:
-            if confirmed or (all(isinstance(row, dict) and row.keys() == ANTIGRAVITY_FIELDS for row in rows)
+            if confirmed or (all(_valid_antigravity_row(row) for row in rows)
                              and check == digest([cached, rows])):
                 return (rows, fingerprint), None
             return None, None
@@ -1114,7 +1126,7 @@ def _load_antigravity_cache(entry, signature, scan=None, fp_context=None):
                 and isinstance(sig_file, list) and len(sig_file) >= 3
                 and cached_file[:2] == sig_file[:2] and 0 < cached_file[2] < sig_file[2]
                 and len(extra) == 1 and isinstance(extra[0], str)):
-            if confirmed or (all(isinstance(row, dict) and row.keys() == ANTIGRAVITY_FIELDS for row in rows)
+            if confirmed or (all(_valid_antigravity_row(row) for row in rows)
                              and check == digest([cached, rows])):
                 return None, (cached_file[2], rows, extra[0])
     except (OSError, ValueError, TypeError):
@@ -1220,7 +1232,7 @@ def antigravity_project(cwd, aliases=None, known_cwds=None, normalized_aliases=N
     return {'project': project, **source}
 
 
-def collect_antigravity(gemini_home, cache_dir=None, scan=None, aliases=None, known_cwds=None):
+def collect_antigravity(gemini_home, cache_dir=None, scan=None, aliases=None, known_cwds=None, include_summaries=False):
     """Read desktop and IDE usage without importing prompts, replies or tool data."""
     cache_dir = cache_directory(cache_dir)
     norm_aliases = _normalize_aliases(aliases)
@@ -1316,7 +1328,7 @@ def collect_antigravity(gemini_home, cache_dir=None, scan=None, aliases=None, kn
             try:
                 entry = cache_dir / (digest([folder, conversation]) + '.json') if cache_dir else None
                 signature = file_signature(path)
-                cache_signature = [signature, 'full']
+                cache_signature = [signature, 'full-summaries' if include_summaries else 'full']
                 before = failures
                 if entry:
                     active.add(entry.name)
@@ -1324,9 +1336,9 @@ def collect_antigravity(gemini_home, cache_dir=None, scan=None, aliases=None, kn
                 if cached is None:
                     prefix = None
                     if entry and path.suffix != '.zst':
-                        rows, prefix = read_antigravity_session(path, conversation, failed, resume=resume)
+                        rows, prefix = read_antigravity_session(path, conversation, failed, resume=resume, include_summaries=include_summaries)
                     else:
-                        rows = list(antigravity_usage(path, conversation, failed))
+                        rows = list(antigravity_usage(path, conversation, failed, include_summaries=include_summaries))
                     after = file_signature(path)
                     if after != signature:
                         if before == failures:
@@ -1395,7 +1407,7 @@ def sync_once(config,token=None,preview=False):
     if not preview and not site:
         raise RuntimeError('Site URL is not configured; run the installer or set site in config.json')
     statepath = ROOT / 'state.json'
-    persist_state = bool(not preview and site and not site.startswith('http://127.0.0.1:') and not site.startswith('http://localhost:'))
+    persist_state = bool(not preview and site and (config.get('persistLocalState', False) or (not site.startswith('http://127.0.0.1:') and not site.startswith('http://localhost:'))))
     state = _load_state(statepath, 'Sync state') if persist_state else {}
     # An old, unscoped checkpoint is not proof of delivery to this server.
     destination = digest([site, config.get('deviceId', 'local-preview'), JOURNAL_ZONE])
@@ -1403,11 +1415,15 @@ def sync_once(config,token=None,preview=False):
         state = {}
     session_files = state.get('sessionFiles') if isinstance(state.get('sessionFiles'), list) else ()
     anti_saved_files = state.get('antigravityFiles') if isinstance(state.get('antigravityFiles'), list) else ()
+    codex_enabled = config.get('codexEnabled', True)
     index = None if preview else SessionIndex(session_files, bool(state.get('hadMetadata', False)))
     meta_box = {}
-    es, failures = collect(home, config.get('projectAliases'), None if preview else ROOT / ('session-cache-' + digest(JOURNAL_ZONE)[:12]),
-                           config.get('includeWorkSummaries', True), index=index, meta_out=meta_box,
-                           summaries_from=valid_day(config.get('workSummariesFrom', '')) if 'workSummariesFrom' in config else None)
+    if codex_enabled:
+        es, failures = collect(home, config.get('projectAliases'), None if preview else ROOT / ('session-cache-' + digest(JOURNAL_ZONE)[:12]),
+                               config.get('includeWorkSummaries', True), index=index, meta_out=meta_box,
+                               summaries_from=valid_day(config.get('workSummariesFrom', '')) if 'workSummariesFrom' in config else None)
+    else:
+        es, failures = [], 0
     antigravity, antigravity_failures = [], 0
     anti_enabled = config.get('antigravityEnabled', True)
     anti_scan = None if (preview or not anti_enabled) else SessionIndex(anti_saved_files)
@@ -1415,11 +1431,13 @@ def sync_once(config,token=None,preview=False):
         known_cwds = {}
         if 'meta' in meta_box:
             meta_items = meta_box['meta']
-        else:
+        elif codex_enabled:
             try:
                 meta_items = metadata(home)
             except OSError:
                 meta_items = None
+        else:
+            meta_items = None
         if meta_items:
             for item in meta_items.values():
                 cwd = item.get('cwd') or ''
@@ -1428,7 +1446,8 @@ def sync_once(config,token=None,preview=False):
                     known_cwds[norm] = cwd
         antigravity, antigravity_failures = collect_antigravity(
             pathlib.Path.home() / '.gemini', None if preview else ROOT / ('antigravity-cache-' + digest(JOURNAL_ZONE)[:12]), anti_scan,
-            aliases=config.get('projectAliases'), known_cwds=known_cwds)
+            aliases=config.get('projectAliases'), known_cwds=known_cwds,
+            include_summaries=config.get('includeWorkSummaries', True))
     if preview:
         return {'events': es, 'failures': failures, 'antigravity': antigravity, 'antigravityReadFailures': antigravity_failures}
     if token is None:
@@ -1459,7 +1478,7 @@ def sync_once(config,token=None,preview=False):
         try:
             antigravity_hashes, count, anti_final = sync_antigravity(
                 config, site, token, antigravity_hashes, antigravity, antigravity_failures,
-                anti_scan, anti_final, defer=not failures)
+                anti_scan, anti_final, defer=codex_enabled and not failures)
             anti_files = sorted(anti_scan.confirmed_files()) if not antigravity_failures else []
             antigravity_status['antigravityPendingFinal'] = anti_final
             antigravity_status['antigravityUploaded'] = count
@@ -1469,9 +1488,11 @@ def sync_once(config,token=None,preview=False):
     else:
         antigravity_status['antigravityUploaded'] = 0
     publication = 'pending'
-    if not failures:
+    if codex_enabled and not failures:
         reply = confirmed_upload(site, '/api/sync', token, [], device, final=True)
         publication = reply.get('publication', 'unknown')
+    elif not codex_enabled:
+        publication = 'antigravity-only'
     else:
         # Do not discard hashes of files skipped during an incomplete scan.
         hashes = {**previous, **hashes}

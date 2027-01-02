@@ -125,9 +125,9 @@ const dailyNumber = new Intl.NumberFormat(language);
 const DailyModels = memo(function DailyModels({day, summary, pending, failed}: {
     day: string; summary?: DaySummary; pending: boolean; failed: boolean;
 }) {
-    return <Card className="panel daily-models" aria-label={labelText('每日模型')} aria-busy={pending}>
+    return <Card className="panel daily-models" aria-label={labelText('当日模型')} aria-busy={pending}>
         <div className="panel-top">
-            <div className="panel-title"><Layers size={17}/><h2>{labelText('每日模型')}</h2></div>
+            <div className="panel-title"><Layers size={17}/><h2>{labelText('当日模型')}</h2></div>
             <span className="model-count" data-day={day}>{summary?.models?.length ? summary.models.length + ' 个模型' : null}</span>
         </div>
         <div className="daily-model-scroll panel-reveal" key={day} role="region" tabIndex={0} aria-label={labelText('当日模型用量与费用')}>
